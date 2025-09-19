@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Mural de Conversas</title>
+  <style>
+    body { font-family: Arial; background: #111; color: white; padding: 20px; }
+    #chat { border: 1px solid #444; padding: 10px; height: 300px; overflow-y: auto; }
+    .msg { margin-bottom: 10px; display: flex; align-items: center; }
+    .msg img { width: 30px; height: 30px; border-radius: 50%; margin-right: 8px; }
+    #login, #perfil, #mural { margin-bottom: 20px; }
+    input, button, textarea { padding: 6px; margin: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Mural de Conversas</h1>
+
+  <div id="login">
+    <h2>Entrar / Criar Conta</h2>
+    <input id="email" placeholder="E-mail"><br>
+    <input id="senha" type="password" placeholder="Senha"><br>
+    <button onclick="signup()">Criar Conta</button>
+    <button onclick="login()">Entrar</button>
+  </div>
+
+  <div id="perfil" style="display:none;">
+    <h2>Meu Perfil</h2>
+    <input id="nome" placeholder="Nome"><br>
+    <textarea id="bio" placeholder="Bio"></textarea><br>
+    <input type="file" id="avatar"><br>
+    <button onclick="salvarPerfil()">Salvar Perfil</button>
+    <button onclick="logout()">Sair</button>
+  </div>
+
+  <div id="mural" style="display:none;">
+    <h2>Chat</h2>
+    <div id="chat"></div>
+    <input id="msg" placeholder="Digite sua mensagem...">
+    <button onclick="enviar()">Enviar</button>
+  </div>
+
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+
+    // ======================
+    // CONFIGURAÇÃO SUPABASE
+    // ======================
+    const SUPABASE_URL = "https://spymzpfgmpobplthzyzf.supabase.co"
+    const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNweW16cGZnbXBvYnBsdGh6eXpmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTgyMzQ3ODMsImV4cCI6MjA3MzgxMDc4M30.WEm74r9tWyoQshxcUQsBqIt6naDcJtyeec310PGld-g"
+    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
+
+    const loginDiv = document.getElementById("login")
+    const perfilDiv = document.getElementById("perfil")
+    const muralDiv = document.getElementById("mural")
+    const chatDiv = document.getElementById("chat")
+    let usuarioAtual = null
+
+    async function signup() {
+      const email = document.getElementById("email").value
+      const senha = document.getElementById("senha").value
+      const { data, error } = await supabase.auth.signUp({ email, password: senha })
+      if (error) return alert("Erro: " + error.message)
+      alert("Conta criada! Verifique seu e-mail.")
+    }
+
+    async function login() {
+      const email = document.getElementById("email").value
+      const senha = document.getElementById("senha").value
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password: senha })
+      if (error) return alert("Erro: " + error.message)
+      usuarioAtual = data.user
+      mostrarTela()
+      carregarPerfil()
+      carregarMensagens()
+    }
+
+    async function logout() {
+      await supabase.auth.signOut()
+      usuarioAtual = null
+      mostrarTela()
+    }
+
+    function mostrarTela() {
+      if (usuarioAtual) {
+        loginDiv.style.display = "none"
+        perfilDiv.style.display = "block"
+        muralDiv.style.display = "block"
+      } else {
+        loginDiv.style.display = "block"
+        perfilDiv.style.display = "none"
+        muralDiv.style.display = "none"
+      }
+    }
+
+    async function salvarPerfil() {
+      const nome = document.getElementById("nome").value
+      const bio = document.getElementById("bio").value
+      let avatarUrl = null
+      const file = document.getElementById("avatar").files[0]
+      if (file) {
+        const { data, error } = await supabase.storage.from("avatars").upload(`${usuarioAtual.id}.png`, file, { upsert: true })
+        if (!error) avatarUrl = `${SUPABASE_URL}/storage/v1/object/public/avatars/${usuarioAtual.id}.png`
+      }
+      await supabase.from("profiles").upsert({ id: usuarioAtual.id, nome, bio, avatar_url: avatarUrl })
+      alert("Perfil atualizado!")
+    }
+
+    async function carregarPerfil() {
+      const { data } = await supabase.from("profiles").select("*").eq("id", usuarioAtual.id).single()
+      if (data) {
+        document.getElementById("nome").value = data.nome || ""
+        document.getElementById("bio").value = data.bio || ""
+      }
+    }
+
+    async function carregarMensagens() {
+      const { data } = await supabase.from("mensagens").select("conteudo, criada_em, profiles(nome, avatar_url)").order("criada_em")
+      chatDiv.innerHTML = data.map(m => renderMsg(m)).join("")
+    }
+
+    function renderMsg(m) {
+      const hora = new Date(m.criada_em).toLocaleTimeString()
+      return `<div class="msg">
+        <img src="${m.profiles?.avatar_url || 'https://placehold.co/30'}">
+        <div><b>${m.profiles?.nome || 'Anônimo'}</b> <small>${hora}</small><br>${m.conteudo}</div>
+      </div>`
+    }
+
+    async function enviar() {
+      const msg = document.getElementById("msg").value
+      if (!msg) return
+      await supabase.from("mensagens").insert({ user_id: usuarioAtual.id, conteudo: msg })
+      document.getElementById("msg").value = ""
+    }
+
+    supabase.channel("mensagens")
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "mensagens" }, payload => {
+        chatDiv.innerHTML += renderMsg(payload.new)
+        chatDiv.scrollTop = chatDiv.scrollHeight
+      })
+      .subscribe()
+  </script>
+</body>
+</html>
